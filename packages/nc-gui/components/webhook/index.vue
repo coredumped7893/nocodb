@@ -49,6 +49,18 @@ const testConnectionError = ref('')
 const useForm = Form.useForm
 
 const eventTriggerOption = ref(0)
+const eventsEnum = computed(() => {
+  const result: { text: string; value: string } = []
+  for (const event of eventList.value) {
+    if (!result.some((k) => k.value === event.value[0])) {
+      result.push({
+        text: event.text[0],
+        value: event.value[0],
+      })
+    }
+  }
+  return result
+})
 
 let hookRef = reactive<
   Omit<HookType, 'notification'> & { notification: Record<string, any>; eventOperation?: string; condition: boolean }
@@ -85,6 +97,22 @@ let hookRef = reactive<
   version: 'v3',
 })
 
+const operationsEnum = computed(() => {
+  console.log('hookRef.event', hookRef.event)
+  if (!hookRef.event) {
+    return []
+  }
+  const result: { text: string; value: string } = eventList.value
+    .filter((event) => event.value[0] === hookRef.event)
+    .map((event) => {
+      return {
+        text: event.text[1],
+        value: event.value[1],
+      }
+    })
+  return result
+})
+
 const isBodyShown = ref(hookRef.version === 'v1' || isEeUI)
 
 const urlTabKey = ref<'params' | 'headers' | 'body'>('params')
@@ -98,6 +126,9 @@ const teamsChannels = ref<Record<string, any>[]>([])
 const discordChannels = ref<Record<string, any>[]>([])
 
 const mattermostChannels = ref<Record<string, any>[]>([])
+const operationSelectRef = templateRef('operation-select-ref')
+const isOperationSelectOpen = ref<boolean>(false)
+const sendMeEverythingChecked = ref(false)
 
 const filterRef = ref()
 
@@ -108,6 +139,23 @@ const toggleOperation = (operation: string) => {
     hookRef.operation!.splice(hookRef.operation!.indexOf(operation as any), 1)
   } else {
     hookRef.operation!.push(operation as any)
+  }
+}
+const toggleSendMeEverythingChecked = () => {
+  sendMeEverythingChecked.value = !sendMeEverythingChecked.value
+  if (sendMeEverythingChecked.value) {
+    hookRef.operation = operationsEnum.value.map((k) => k.value)
+  }
+  isOperationSelectOpen.value = false
+  operationSelectRef.value?.target?.blur()
+}
+
+const handleEventChange = (e) => {
+  sendMeEverythingChecked.value = false
+  hookRef.operation = []
+  hookRef.event = e
+  if (e !== 'after') {
+    hookRef.operation = ['trigger']
   }
 }
 
@@ -301,15 +349,20 @@ function onNotificationTypeChange(reset = false) {
 }
 
 function setHook(newHook: HookType) {
+  const toAssign = {
+    ...newHook,
+    operation: typeof newHook.operation === 'string' ? [newHook.operation] : newHook.operation,
+    version: 'v3',
+  }
   const notification = newHook.notification as Record<string, any>
   Object.assign(hookRef, {
-    ...newHook,
+    ...toAssign,
     notification: {
       ...notification,
       payload: notification.payload,
     },
   })
-  if (newHook.operation && newHook.operation.length === eventList.value.length) {
+  if (toAssign.operation && toAssign.operation.length === eventList.value.length) {
     eventTriggerOption.value = 0
   } else {
     eventTriggerOption.value = 1
@@ -703,36 +756,77 @@ onMounted(async () => {
           </a-form-item>
 
           <a-form class="flex flex-col gap-8" :model="hookRef" name="create-or-edit-webhook">
-            <div class="flex flex-col gap-4">
-              <div class="flex flex-col">
-                <div class="flex flex-col">
-                  <div>Which events should trigger this webhook?</div>
-                  <div>
-                    <a-radio-group v-model:value="eventTriggerOption" class="flex flex-col w-full">
-                      <div>
-                        <!-- need to use style because windiclass not overriding -->
-                        <a-radio style="display: block; box-shadow: none" :value="0">Send me everything</a-radio>
-                      </div>
-                      <div>
-                        <a-radio style="display: block; box-shadow: none" :value="1">Let me select individual events</a-radio>
-                      </div>
-                    </a-radio-group>
-                  </div>
-                  <div v-if="eventTriggerOption === 1" class="flex flex-col ml-2">
-                    <div v-for="event of eventList" :key="event.value[1]">
-                      <NcCheckbox
-                        :checked="hookRef.operation?.includes(event.value[1]) ?? false"
-                        class="nc-checkbox"
-                        :value="event.value[1]"
-                        @change="toggleOperation(event.value[1])"
-                      >
-                        {{ event.text[1] }}
-                      </NcCheckbox>
-                    </div>
-                  </div>
-                </div>
-              </div>
+            <div class="flex flex-col">
+              <a-typography-title :level="3">Trigger</a-typography-title>
+              <a-card>
+                <div class="w-full flex gap-3 px-3 my-2">
+                  <NcSelect v-model:value="hookRef.event" class="w-full" @change="handleEventChange">
+                    <a-select-option v-for="event of eventsEnum" :key="event.value"> {{ event.text }}</a-select-option>
+                  </NcSelect>
+                  <a-select
+                    ref="operation-select-ref"
+                    v-model:value="hookRef.operation"
+                    mode="multiple"
+                    class="w-full"
+                    :open="isOperationSelectOpen"
+                    @click="isOperationSelectOpen = true"
+                    @blur="isOperationSelectOpen = false"
+                  >
+                    <a-select-option v-for="operation of operationsEnum" :key="operation.value" :value="operation.value">
+                      {{ operation.text }}</a-select-option
+                    >
 
+                    <template #dropdownRender="{ menuNode: menu }">
+                      <NcButton
+                        v-if="hookRef.event === 'after'"
+                        type="link"
+                        class="w-full"
+                        @click="toggleSendMeEverythingChecked"
+                        @mousedown.prevent
+                      >
+                        <div class="w-full flex gap-2">
+                          <div class="flex-grow">Send me everything</div>
+                          <div class="flex flex-shrink max-w-[18px]">
+                            <a-checkbox v-model:checked="sendMeEverythingChecked" :disabled="true"></a-checkbox>
+                          </div>
+                        </div>
+                      </NcButton>
+                      <a-divider v-if="hookRef.event === 'after' && !sendMeEverythingChecked" style="margin: 4px 0" />
+                      <div v-if="!sendMeEverythingChecked || hookRef.event !== 'after'">
+                        <component :is="menu" />
+                      </div>
+                    </template>
+                  </a-select>
+                </div>
+              </a-card>
+              <a-card>
+                <div
+                  class="w-full cursor-pointer flex items-center px-3 my-2"
+                  @click.prevent="hookRef.condition = !hookRef.condition"
+                >
+                  <NcSwitch :checked="Boolean(hookRef.condition)" class="nc-check-box-hook-condition">
+                    <span class="!text-gray-700 font-semibold">
+                      {{ $t('general.trigger') }} {{ $t('activity.onCondition') }}
+                    </span>
+                  </NcSwitch>
+                </div>
+
+                <div class="px-3">
+                  <LazySmartsheetToolbarColumnFilter
+                    v-if="hookRef.condition"
+                    ref="filterRef"
+                    class="w-full"
+                    :auto-save="false"
+                    :show-loading="false"
+                    :hook-id="hookRef.id"
+                    :web-hook="true"
+                    action-btn-type="secondary"
+                    @update:filters-length="hookRef.condition = $event > 0"
+                  />
+                </div>
+              </a-card>
+            </div>
+            <div class="flex flex-col gap-4">
               <div v-if="hookRef.notification.type === 'URL'" class="flex flex-col gap-8">
                 <div class="flex flex-col custom-select w-full gap-4">
                   <div class="flex w-full gap-3">
@@ -874,26 +968,6 @@ onMounted(async () => {
                   />
                 </a-form-item>
               </div>
-            </div>
-
-            <div>
-              <div class="w-full cursor-pointer flex items-center" @click.prevent="hookRef.condition = !hookRef.condition">
-                <NcSwitch :checked="Boolean(hookRef.condition)" class="nc-check-box-hook-condition">
-                  <span class="!text-gray-700 font-semibold"> {{ $t('general.trigger') }} {{ $t('activity.onCondition') }} </span>
-                </NcSwitch>
-              </div>
-
-              <LazySmartsheetToolbarColumnFilter
-                v-if="hookRef.condition"
-                ref="filterRef"
-                class="w-full"
-                :auto-save="false"
-                :show-loading="false"
-                :hook-id="hookRef.id"
-                :web-hook="true"
-                action-btn-type="secondary"
-                @update:filters-length="hookRef.condition = $event > 0"
-              />
             </div>
 
             <a-form-item v-if="formInput[hookRef.notification.type] && hookRef.notification.payload">
